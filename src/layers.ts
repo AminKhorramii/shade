@@ -1569,6 +1569,46 @@ fn n_fbm(p_in: vec2f, octaves: i32) -> f32 {
       { name: 'No mirror', params: [1.0, 0.0, 1.0, 1.0] },
     ],
   },
+  video: {
+    id: 'video',
+    name: 'VIDEO',
+    category: 'BASE',
+    description: 'External video source — drop a file, paste a URL, or share a browser tab. Feeds the same texture and ML pipelines as the Webcam layer, so face mode / body silhouette / depth / diffusion all work.',
+    paramDefs: [
+      { key: 'mix',      default: 1.0, min: 0, max: 1,    step: 0.001, hint: 'Blend the video over what was already there.' },
+      { key: 'mirror',   default: 0.0, min: 0, max: 1,    step: 1,     hint: 'Flip horizontally. Default off (video files are not mirrored like a selfie).' },
+      { key: 'contrast', default: 1.0, min: 0, max: 2,    step: 0.01,  hint: 'Punch the input contrast before downstream layers see it.' },
+      { key: 'gamma',    default: 1.0, min: 0.3, max: 2.5, step: 0.01, hint: 'Lift shadows (>1) or crush midtones (<1).' },
+    ],
+    body: `
+      let dims = vec2f(textureDimensions(webcam_tex));
+      if (dims.x < 2.0) {
+        // No source yet — subtle diagonal stripe placeholder.
+        let stripe = fract((uv.x + uv.y) * 8.0);
+        let val = 0.04 + 0.02 * smoothstep(0.4, 0.6, stripe);
+        return vec4f(mix(prev_color.rgb, vec3f(val), clamp(P.p0, 0.0, 1.0)), 1.0);
+      }
+      let mirror = step(0.5, P.p1);
+      let sample_x = mix(uv.x, 1.0 - uv.x, mirror);
+      var col = textureSample(webcam_tex, prev_sampler, vec2f(sample_x, uv.y)).rgb;
+      let contrast = max(0.0, P.p2);
+      col = (col - 0.5) * contrast + 0.5;
+      let gamma = max(0.05, P.p3);
+      col = pow(clamp(col, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / gamma));
+      let mix_amt = clamp(P.p0, 0.0, 1.0);
+      return vec4f(mix(prev_color.rgb, col, mix_amt), 1.0);
+    `,
+    explainer: {
+      summary: 'Plays a video (dropped file, remote URL, or shared browser tab) into the layer stack as a texture. Behaves identically to the Webcam layer downstream — the same texture binding, the same FaceMesh + SelfieSegmenter passes, the same depth / diffusion pipelines.',
+      concept: 'Any HTMLVideoElement is a valid source for copyExternalImageToTexture. The renderer picks the mode (file / URL / screen-capture) and the layer body samples the resulting texture.',
+      tips: ['Drop an MP4 / WebM onto the canvas to load a local file.', 'For YouTube: share a browser tab via the "Screen capture" command — the pixels feed the shader in real time.', 'A remote URL only works if the host sends CORS headers. Most public CDNs do not.'],
+    },
+    variants: [
+      { name: 'Full',      params: [1.0, 0.0, 1.0, 1.0] },
+      { name: 'Mirror',    params: [1.0, 1.0, 1.0, 1.0] },
+      { name: 'Punchy',    params: [1.0, 0.0, 1.3, 0.9] },
+    ],
+  },
   power_on: {
     id: 'power_on',
     name: 'POWER ON',

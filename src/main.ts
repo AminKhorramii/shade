@@ -78,7 +78,7 @@ const learnView = new LearnView(learnHost, {
     renderer.setEnabled(uid, enabled);
     stackUI.render(stack);
     activePresetId = null; renderPresetChips();
-    if (inst.defId === 'webcam') syncWebcamFromStack();
+    if (inst.defId === 'webcam' || inst.defId === 'video') syncWebcamFromStack();
     if (inst.defId === 'audio_pulse') syncAudioFromStack();
     if (inst.defId === 'style') syncStyleFromStack();
     if (inst.defId === 'depth' || inst.defId === 'aura') syncDepthFromStack();
@@ -98,7 +98,7 @@ const stackUI = new StackUI(stackHost, {
     stackUI.render(stack);
     learnView.setStack(stack);
     activePresetId = null; renderPresetChips();
-    if (inst.defId === 'webcam') syncWebcamFromStack();
+    if (inst.defId === 'webcam' || inst.defId === 'video') syncWebcamFromStack();
     if (inst.defId === 'audio_pulse') syncAudioFromStack();
     if (inst.defId === 'style') syncStyleFromStack();
     if (inst.defId === 'depth' || inst.defId === 'aura') syncDepthFromStack();
@@ -245,12 +245,15 @@ async function applyStack() {
 }
 
 function syncWebcamFromStack() {
-  const wants = stack.some((l) => l.defId === 'webcam' && l.enabled);
-  if (wants && !renderer.isWebcamEnabled()) {
+  const wantsWebcam = stack.some((l) => l.defId === 'webcam' && l.enabled);
+  const wantsVideo  = stack.some((l) => l.defId === 'video'  && l.enabled);
+  if (wantsWebcam && renderer.getVideoMode() !== 'webcam') {
     renderer.enableWebcam();
-  } else if (!wants && renderer.isWebcamEnabled()) {
-    renderer.disableWebcam();
+  } else if (!wantsWebcam && !wantsVideo && renderer.isVideoActive()) {
+    renderer.disableVideoSource();
   }
+  // If the user added a `video` layer with no source active yet, don't auto-prompt —
+  // let the layer's fallback pattern show and the user pick from the palette / drop a file.
 }
 
 function syncAudioFromStack() {
@@ -518,6 +521,29 @@ palette.register({ id: 'link',  group: 'FILE', label: 'Copy Share Link', hint: '
 palette.register({ id: 'reset', group: 'FILE', label: 'Reset to Default Stack', icon: ICONS.reset, run: () => loadPreset(PRESETS[0]) });
 palette.register({ id: 'clear', group: 'FILE', label: 'Clear Stack', icon: ICONS.trash, run: clearStack });
 palette.register({ id: 'export', group: 'FILE', label: 'Export Canvas as PNG', hint: '⌘E', icon: ICONS.duplicate, run: exportPNG });
+palette.register({
+  id: 'video-url',
+  group: 'FILE',
+  label: 'Video · Load from URL',
+  icon: ICONS.video,
+  run: async () => {
+    const url = window.prompt('MP4 / WebM URL (host must send CORS headers):');
+    if (!url) return;
+    const ok = await renderer.enableVideoUrl(url.trim());
+    if (ok) flashMeta('Video loaded');
+    else flashMeta('URL load failed · likely CORS');
+  },
+});
+palette.register({
+  id: 'video-screen',
+  group: 'FILE',
+  label: 'Video · Capture a browser tab',
+  icon: ICONS.video,
+  run: async () => {
+    const ok = await renderer.enableScreenCapture();
+    if (ok) flashMeta('Screen capture · pick the YouTube / video tab');
+  },
+});
 palette.register({ id: 'mute', group: 'SETTINGS', label: 'Toggle Audible / Silenced', run: toggleMute });
 palette.register({ id: 'pause', group: 'SETTINGS', label: 'Toggle Pause Time', hint: 'P', run: togglePause });
 palette.register({ id: 'help', group: 'SETTINGS', label: 'Show Keyboard Shortcuts', hint: '⌘/', run: () => help.open() });
@@ -557,6 +583,19 @@ renderer.on('webcam', (s) => {
   else if (s === 'unsupported') toast('Webcam not supported in this browser', { tone: 'danger' });
   setSig('cam',  s === 'enabled' ? 'on' : 'off');
   setSig('face', s === 'enabled' ? 'on' : 'off');
+});
+
+renderer.on('video', (s) => {
+  if (s === 'file')   toast('Video file loaded', { tone: 'accent' });
+  else if (s === 'url')    toast('Video URL loaded', { tone: 'accent' });
+  else if (s === 'screen') toast('Screen capture live — FaceMesh loading', { tone: 'accent' });
+  else if (s === 'denied') toast('Screen share denied', { tone: 'danger' });
+  else if (s === 'cors')   toast('Video URL blocked by CORS', { tone: 'danger' });
+  else if (s === 'failed') toast('Video failed to load', { tone: 'danger' });
+  else if (s === 'unsupported') toast('Screen capture not supported', { tone: 'danger' });
+  const live = s === 'file' || s === 'url' || s === 'screen';
+  setSig('cam',  live ? 'on' : 'off');
+  setSig('face', live ? 'on' : 'off');
 });
 
 renderer.on('depth', (s) => {
@@ -620,7 +659,14 @@ canvasPane.addEventListener('drop', async (e) => {
   e.preventDefault();
   canvasPane.classList.remove('drag-over');
   const file = e.dataTransfer?.files[0];
-  if (file) await loadImageFile(file);
+  if (!file) return;
+  if (file.type.startsWith('video/')) {
+    const ok = await renderer.enableVideoFile(file);
+    if (ok) flashMeta(`Video loaded · ${file.name}`);
+    else flashMeta('Video load failed');
+  } else if (file.type.startsWith('image/')) {
+    await loadImageFile(file);
+  }
 });
 
 // ─── Pixel inspector — hover canvas for live colour ─── //

@@ -68,6 +68,25 @@ export const PRESETS: Preset[] = [
 
   // ── RETRO / SHADER + ML ──
   {
+    id: 'aura-lite-video',
+    name: 'Aura Lite · Video',
+    tagline: 'Aura Lite treatment on a video file, URL, or shared browser tab. Restyle any video with FaceMesh + body mask + ASCII + particles.',
+    category: 'RETRO',
+    swatches: ['#7ad4ff', '#1a3328', '#0a0a0c', '#ffe5b0'],
+    layers: [
+      { defId: 'plasma',    params: [3.0, 0.35, 0.0, 2.1, 4.2] },
+      { defId: 'video',     params: [1.0, 0.0, 1.05, 1.0] },
+      { defId: 'aura',      params: [10, 0.45, 0.10, 0.85, 1.0, 0.85, 0.55, 1.0, 0.7, 1.0, 0] },
+      { defId: 'particles', params: [1.0, 0.85, 0.55, 0.005, 0.8, 1.0, 1.0, 0.85] },
+      { defId: 'crt',       params: [0.28, 0.30, 0.35, 0.06, 1.6] },
+      { defId: 'power_on',  params: [8.0, 0.5, 1.0, 0.02, 1.0] },
+      { defId: 'grain',     params: [0.035, 1.0] },
+    ],
+    useFor: 'Restyle YouTube clips (via screen capture), local MP4 files, or CORS-permissive video URLs. Same pipeline as Aura Lite, video-source instead of webcam.',
+    tags: ['aura', 'video', 'youtube', 'screen-capture', 'face', 'body', 'compute', 'particles'],
+    featured: true,
+  },
+  {
     id: 'aura-lite',
     name: 'Aura Lite',
     tagline: 'Face + body + audio + GPU-compute particles haloing your silhouette. Plasma backdrop. 60fps.',

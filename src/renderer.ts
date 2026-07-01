@@ -32,6 +32,7 @@ type Events = {
   fps: number;
   status: 'ready' | 'compiling' | 'live' | 'error';
   webcam: 'enabled' | 'denied' | 'disabled' | 'unsupported';
+  video: 'file' | 'url' | 'screen' | 'denied' | 'cors' | 'failed' | 'unsupported';
   depth: 'loading' | 'ready' | 'failed' | 'disabled';
   audio: 'enabled' | 'denied' | 'disabled' | 'unsupported';
   diffusion: 'loading' | 'ready' | 'failed' | 'generating' | 'rendered' | 'disabled';
@@ -132,6 +133,11 @@ export class Renderer {
   private webcamVideo: HTMLVideoElement | null = null;
   private webcamStream: MediaStream | null = null;
   private webcamEnabled = false;
+  // Active video source mode. 'webcam' = getUserMedia camera; 'file' | 'url' = HTMLVideoElement
+  // playing local blob or remote URL; 'screen' = getDisplayMedia tab/window share.
+  // All modes populate the same webcamTex + drive the same MediaPipe/depth/diffusion pipelines.
+  private videoMode: 'off' | 'webcam' | 'file' | 'url' | 'screen' = 'off';
+  private videoObjectUrl: string | null = null;
   private regionTex!: GPUTexture;
   private bodyTex!: GPUTexture;
   private faceMesh: FaceMeshTracker | null = null;
@@ -612,14 +618,17 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
   }
 
   isWebcamEnabled() { return this.webcamEnabled; }
+  isVideoActive() { return this.videoMode !== 'off'; }
+  getVideoMode() { return this.videoMode; }
 
   async enableWebcam(): Promise<boolean> {
-    if (this.webcamEnabled) return true;
+    if (this.videoMode === 'webcam') return true;
     if (!navigator.mediaDevices?.getUserMedia) {
       this.emit('webcam', 'unsupported');
       return false;
     }
     try {
+      this._stopActiveSource();
       const stream = await navigator.mediaDevices.getUserMedia({
         video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' },
         audio: false,
@@ -629,32 +638,9 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
       video.muted = true;
       video.playsInline = true;
       video.autoplay = true;
-      await new Promise<void>((resolve, reject) => {
-        video.onloadedmetadata = () => resolve();
-        video.onerror = () => reject(new Error('video error'));
-      });
+      await this._waitForVideoReady(video);
       await video.play();
-      const w = video.videoWidth || 1280;
-      const h = video.videoHeight || 720;
-
-      const oldTex = this.webcamTex;
-      this.webcamTex = this.device.createTexture({
-        size: { width: w, height: h },
-        format: 'rgba8unorm',
-        usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
-      });
-      oldTex.destroy();
-      this.webcamW = w;
-      this.webcamH = h;
-      this.webcamVideo = video;
-      this.webcamStream = stream;
-      this.webcamEnabled = true;
-
-      // Lazy-import FaceMesh only — depth is its own opt-in (heavy GPU cost).
-      const { FaceMeshTracker } = await import('./face-mesh');
-      this.faceMesh = new FaceMeshTracker();
-      this.faceMesh.init().catch(() => {});
-
+      await this._activateVideoElement(video, stream, 'webcam');
       this.emit('webcam', 'enabled');
       return true;
     } catch (e) {
@@ -664,14 +650,88 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     }
   }
 
-  disableWebcam() {
-    if (!this.webcamEnabled) return;
-    this.webcamStream?.getTracks().forEach((t) => t.stop());
-    this.webcamVideo = null;
-    this.webcamStream = null;
+  async enableVideoFile(file: File): Promise<boolean> {
+    try {
+      this._stopActiveSource();
+      const url = URL.createObjectURL(file);
+      this.videoObjectUrl = url;
+      const video = document.createElement('video');
+      video.src = url;
+      video.loop = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      await this._waitForVideoReady(video);
+      await video.play();
+      await this._activateVideoElement(video, null, 'file');
+      this.emit('video', 'file');
+      return true;
+    } catch (e) {
+      console.warn('video file load failed', e);
+      this.emit('video', 'failed');
+      return false;
+    }
+  }
+
+  async enableVideoUrl(url: string): Promise<boolean> {
+    try {
+      this._stopActiveSource();
+      const video = document.createElement('video');
+      video.crossOrigin = 'anonymous';
+      video.src = url;
+      video.loop = true;
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      await this._waitForVideoReady(video);
+      await video.play();
+      await this._activateVideoElement(video, null, 'url');
+      this.emit('video', 'url');
+      return true;
+    } catch (e) {
+      console.warn('video URL load failed (likely CORS)', e);
+      this.emit('video', 'cors');
+      return false;
+    }
+  }
+
+  async enableScreenCapture(): Promise<boolean> {
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.emit('video', 'unsupported');
+      return false;
+    }
+    try {
+      this._stopActiveSource();
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { frameRate: { ideal: 30 } },
+        audio: false,
+      });
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      video.muted = true;
+      video.playsInline = true;
+      video.autoplay = true;
+      await this._waitForVideoReady(video);
+      await video.play();
+      // If the user stops sharing from the browser UI, tear down cleanly.
+      stream.getVideoTracks()[0]?.addEventListener('ended', () => this.disableVideoSource());
+      await this._activateVideoElement(video, stream, 'screen');
+      this.emit('video', 'screen');
+      return true;
+    } catch (e) {
+      console.warn('screen capture denied', e);
+      this.emit('video', 'denied');
+      return false;
+    }
+  }
+
+  disableWebcam() { this.disableVideoSource(); }
+
+  disableVideoSource() {
+    if (this.videoMode === 'off') return;
+    this._stopActiveSource();
     this.faceMesh?.dispose();
     this.faceMesh = null;
-    this.webcamEnabled = false;
 
     const old = this.webcamTex;
     this.webcamTex = this.device.createTexture({
@@ -689,7 +749,7 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     this.webcamH = 1;
     old.destroy();
 
-    // Reset region + depth maps.
+    // Reset region + depth maps so leftover masks don't linger.
     this.device.queue.writeTexture(
       { texture: this.regionTex },
       new Uint8Array(REGION_W * REGION_H * 4),
@@ -704,6 +764,55 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     );
 
     this.emit('webcam', 'disabled');
+    this.videoMode = 'off';
+    this.webcamEnabled = false;
+  }
+
+  private _stopActiveSource() {
+    this.webcamStream?.getTracks().forEach((t) => t.stop());
+    this.webcamStream = null;
+    if (this.videoObjectUrl) {
+      URL.revokeObjectURL(this.videoObjectUrl);
+      this.videoObjectUrl = null;
+    }
+    this.webcamVideo = null;
+  }
+
+  private _waitForVideoReady(video: HTMLVideoElement): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => reject(new Error('video load timeout')), 15000);
+      video.onloadedmetadata = () => { clearTimeout(timeout); resolve(); };
+      video.onerror = () => { clearTimeout(timeout); reject(new Error('video error')); };
+    });
+  }
+
+  private async _activateVideoElement(
+    video: HTMLVideoElement,
+    stream: MediaStream | null,
+    mode: 'webcam' | 'file' | 'url' | 'screen',
+  ) {
+    const w = video.videoWidth || 1280;
+    const h = video.videoHeight || 720;
+    const oldTex = this.webcamTex;
+    this.webcamTex = this.device.createTexture({
+      size: { width: w, height: h },
+      format: 'rgba8unorm',
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT,
+    });
+    oldTex.destroy();
+    this.webcamW = w;
+    this.webcamH = h;
+    this.webcamVideo = video;
+    this.webcamStream = stream;
+    this.webcamEnabled = mode === 'webcam';
+    this.videoMode = mode;
+
+    // Lazy-init FaceMesh (works on any video element).
+    if (!this.faceMesh) {
+      const { FaceMeshTracker } = await import('./face-mesh');
+      this.faceMesh = new FaceMeshTracker();
+      this.faceMesh.init().catch(() => {});
+    }
   }
 
   isDepthEnabled() { return this.depthEstimator !== null; }
