@@ -17,6 +17,8 @@ import { Welcome } from './welcome';
 import { makeDefaultImage, makeFootballImage } from './default-image';
 import { toast } from './toast';
 import { MaskOverlay } from './mask-overlay';
+import { History } from './history';
+import { confirmPermission } from './confirm';
 
 const canvas = document.getElementById('canvas') as HTMLCanvasElement;
 const stackHost = document.getElementById('stack-host') as HTMLElement;
@@ -39,6 +41,14 @@ const canvasPane = canvas.parentElement as HTMLElement;
 let stack: LayerInstance[] = readSaved() ?? instantiatePreset(PRESETS[0]);
 let activePresetId: string | null = stackMatchesPreset();
 
+// ─── Undo/redo history. Snapshots the stack after each mutation. Rapid changes
+// within a 140ms window merge into a single entry, so slider drags produce one
+// undo step, not one per frame.
+const cloneStack = (s: LayerInstance[]): LayerInstance[] =>
+  s.map((l) => ({ uid: l.uid, defId: l.defId, enabled: l.enabled, params: l.params.slice(), name: l.name }));
+const history = new History<LayerInstance[]>(60, cloneStack);
+history.reset(stack);
+
 const renderer = new Renderer();
 const palette = new Palette();
 const inspector = new PixelInspector();
@@ -51,6 +61,7 @@ const maskOverlay = new MaskOverlay(canvas, canvasPane, {
     activePresetId = null;
     renderPresetChips();
     learnView.syncValue(idx, v);
+    history.push(stack, { merge: true });
     scheduleSave();
   },
 });
@@ -65,6 +76,7 @@ const learnView = new LearnView(learnHost, {
     if (inst?.defId === 'style') syncStyleConfig();
     if (inst?.defId === 'aura' && idx === 10) syncDepthFromStack();
     if (inst?.defId === 'particles' && idx <= 5) syncParticleParams();
+    history.push(stack, { merge: true });
     scheduleSave();
   },
 }, {
@@ -103,12 +115,14 @@ const stackUI = new StackUI(stackHost, {
     if (inst.defId === 'style') syncStyleFromStack();
     if (inst.defId === 'depth' || inst.defId === 'aura') syncDepthFromStack();
     if (inst.defId === 'particles') syncParticlesFromStack();
+    history.push(stack);
     scheduleSave();
   },
   onDelete: (uid) => {
     stack = stack.filter((l) => l.uid !== uid);
     activePresetId = null;
     applyStack();
+    history.push(stack);
   },
   onReset: (uid) => {
     const inst = stack.find((l) => l.uid === uid);
@@ -117,6 +131,7 @@ const stackUI = new StackUI(stackHost, {
     inst.params = new Array(8).fill(0);
     def.paramDefs.forEach((p, i) => (inst.params[i] = p.default));
     applyStack();
+    history.push(stack);
     flashMeta(`Reset · ${def.name}`);
   },
   onDuplicate: (uid) => {
@@ -134,6 +149,7 @@ const stackUI = new StackUI(stackHost, {
     }
     activePresetId = null;
     applyStack();
+    history.push(stack);
   },
   onAdd: () => palette.open(''),
   onCountChange: (n) => { stackCount.textContent = String(n); },
@@ -141,6 +157,15 @@ const stackUI = new StackUI(stackHost, {
   onSelect: (uid) => {
     learnView.setSelected(uid);
     syncMaskOverlay(uid);
+  },
+  onRename: (uid, name) => {
+    const inst = stack.find((l) => l.uid === uid);
+    if (!inst) return;
+    if (name === null) delete inst.name;
+    else inst.name = name;
+    stackUI.render(stack);
+    history.push(stack);
+    scheduleSave();
   },
 });
 
@@ -183,6 +208,7 @@ function addLayer(defId: string) {
   stack.push(instantiate(defId));
   activePresetId = null;
   applyStack();
+  history.push(stack);
   flashMeta(`+ ${LAYER_DEFS[defId].name}`);
 }
 
@@ -195,12 +221,42 @@ function duplicateLayer(uid: string) {
     defId: src.defId,
     enabled: src.enabled,
     params: src.params.slice(),
+    name: src.name,
   };
   stack.splice(i + 1, 0, copy);
   activePresetId = null;
   applyStack();
+  history.push(stack);
   stackUI.setSelectedUid(copy.uid);
   flashMeta(`Duplicated · ${LAYER_DEFS[src.defId].name}`);
+}
+
+function applyVariantOrAdd(defId: string, params: number[], variantName: string) {
+  const def = LAYER_DEFS[defId];
+  if (!def) return;
+  // If a layer of this type already exists, apply the variant to it.
+  const existing = stack.find((l) => l.defId === defId);
+  if (existing) {
+    const p = existing.params.slice();
+    params.forEach((v, i) => { p[i] = v; });
+    existing.params = p;
+    params.forEach((v, i) => renderer.updateParam(existing.uid, i, v));
+    activePresetId = null;
+    applyStack();
+    history.push(stack);
+    flashMeta(`${def.name} · ${variantName}`);
+    stackUI.setSelectedUid(existing.uid);
+    return;
+  }
+  // Otherwise, spawn a new layer initialized to the variant.
+  const inst = instantiate(defId);
+  params.forEach((v, i) => { inst.params[i] = v; });
+  stack.push(inst);
+  activePresetId = null;
+  applyStack();
+  history.push(stack);
+  stackUI.setSelectedUid(inst.uid);
+  flashMeta(`+ ${def.name} · ${variantName}`);
 }
 
 let userImageLoaded = false;
@@ -210,6 +266,7 @@ async function loadPreset(preset: Preset) {
   stack = instantiatePreset(preset);
   activePresetId = preset.id;
   applyStack();
+  history.push(stack);
   flashMeta(`Loaded · ${preset.name}`);
 
   // Auto-swap default image when the preset implies one — unless the user has loaded their own.
@@ -248,7 +305,7 @@ function syncWebcamFromStack() {
   const wantsWebcam = stack.some((l) => l.defId === 'webcam' && l.enabled);
   const wantsVideo  = stack.some((l) => l.defId === 'video'  && l.enabled);
   if (wantsWebcam && renderer.getVideoMode() !== 'webcam') {
-    renderer.enableWebcam();
+    void requestWebcamWithConsent();
   } else if (!wantsWebcam && !wantsVideo && renderer.isVideoActive()) {
     renderer.disableVideoSource();
   }
@@ -256,13 +313,62 @@ function syncWebcamFromStack() {
   // let the layer's fallback pattern show and the user pick from the palette / drop a file.
 }
 
+async function requestWebcamWithConsent() {
+  const ok = await confirmPermission({
+    key: 'cam',
+    title: 'Use your camera?',
+    body: 'This layer needs live video from your webcam. Your browser will ask next. Nothing is uploaded — the stream stays on this device.',
+    confirmLabel: 'Allow camera',
+    cancelLabel: 'Not now',
+  });
+  if (!ok) {
+    // Disable the layer that triggered the prompt so we don't keep re-asking.
+    const w = stack.find((l) => l.defId === 'webcam' && l.enabled);
+    if (w) {
+      w.enabled = false;
+      renderer.setEnabled(w.uid, false);
+      stackUI.render(stack);
+      learnView.setStack(stack);
+      history.push(stack);
+      scheduleSave();
+      toast('Camera layer disabled', { tone: 'default' });
+    }
+    return;
+  }
+  renderer.enableWebcam();
+}
+
 function syncAudioFromStack() {
   const wants = stack.some((l) => l.defId === 'audio_pulse' && l.enabled);
   if (wants && !renderer.isAudioEnabled()) {
-    renderer.enableAudio();
+    void requestAudioWithConsent();
   } else if (!wants && renderer.isAudioEnabled()) {
     renderer.disableAudio();
   }
+}
+
+async function requestAudioWithConsent() {
+  const ok = await confirmPermission({
+    key: 'mic',
+    title: 'Use your microphone?',
+    body: 'This layer maps live audio — level, bass, mids, highs — to shader parameters so visuals react to sound. Your browser will ask next; audio is analysed locally, never uploaded.',
+    confirmLabel: 'Allow mic',
+    cancelLabel: 'Not now',
+  });
+  if (!ok) {
+    const a = stack.find((l) => l.defId === 'audio_pulse' && l.enabled);
+    if (a) {
+      a.enabled = false;
+      renderer.setEnabled(a.uid, false);
+      stackUI.render(stack);
+      learnView.setStack(stack);
+      history.push(stack);
+      scheduleSave();
+      toast('Audio layer disabled', { tone: 'default' });
+    }
+    return;
+  }
+  renderer.enableAudio();
 }
 
 function syncDepthFromStack() {
@@ -380,32 +486,57 @@ function readSaved(): LayerInstance[] | null {
   const s = readHash();
   if (!s) return null;
   try {
-    const arr = JSON.parse(s) as Array<{ d: string; e?: boolean; p: number[] }>;
+    const arr = JSON.parse(s) as Array<{ d: string; e?: boolean; p: number[]; n?: string }>;
     return arr.map((o) => ({
       uid: nextUid(),
       defId: o.d,
       enabled: o.e !== false,
       params: o.p.slice(0, 16).concat(Array(Math.max(0, 16 - o.p.length)).fill(0)),
+      ...(o.n ? { name: o.n } : {}),
     }));
   } catch { return null; }
 }
 
+function serializeStack(): string {
+  return JSON.stringify(stack.map((l) => {
+    const o: { d: string; e: boolean; p: number[]; n?: string } = {
+      d: l.defId, e: l.enabled, p: l.params,
+    };
+    if (l.name) o.n = l.name;
+    return o;
+  }));
+}
+
 let saveTimer: number | null = null;
+// One-shot warning latch — flip once when we first blow the URL budget so the
+// user finds out even if they never invoke an explicit Save. Resets when the
+// serialized state comes back inside the budget.
+let overflowWarned = false;
 function scheduleSave() {
   if (saveTimer != null) clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const json = JSON.stringify(stack.map((l) => ({ d: l.defId, e: l.enabled, p: l.params })));
-    writeHash(json);
+    const ok = writeHash(serializeStack());
+    if (!ok && !overflowWarned) {
+      overflowWarned = true;
+      toast('Stack outgrew the share URL — link will truncate', { tone: 'danger', duration: 3200 });
+    } else if (ok && overflowWarned) {
+      overflowWarned = false;
+    }
   }, 240);
 }
 
 function save() {
   if (saveTimer != null) { clearTimeout(saveTimer); saveTimer = null; }
-  const json = JSON.stringify(stack.map((l) => ({ d: l.defId, e: l.enabled, p: l.params })));
-  writeHash(json);
+  const ok = writeHash(serializeStack());
   tick();
   const kb = (location.href.length / 1024).toFixed(2);
-  flashMeta(`Saved · ${kb} KB`);
+  if (!ok) {
+    overflowWarned = true;
+    toast(`Saved · ${kb} KB · share link truncated`, { tone: 'danger', duration: 3200 });
+  } else {
+    flashMeta(`Saved · ${kb} KB`);
+    if (overflowWarned) overflowWarned = false;
+  }
 }
 
 function togglePause() {
@@ -436,6 +567,29 @@ function clearStack() {
   stack = [];
   activePresetId = null;
   applyStack();
+  history.push(stack);
+}
+
+async function undo() {
+  const s = history.undo();
+  if (!s) { flashMeta('Nothing to undo'); return; }
+  history.setMuted(true);
+  stack = s;
+  activePresetId = stackMatchesPreset();
+  await applyStack();
+  history.setMuted(false);
+  flashMeta('Undo');
+}
+
+async function redo() {
+  const s = history.redo();
+  if (!s) { flashMeta('Nothing to redo'); return; }
+  history.setMuted(true);
+  stack = s;
+  activePresetId = stackMatchesPreset();
+  await applyStack();
+  history.setMuted(false);
+  flashMeta('Redo');
 }
 
 async function exportPNG() {
@@ -516,6 +670,30 @@ for (const cat of LAYER_CATEGORY_ORDER) {
     });
   }
 }
+
+// Variants — one-click parameter recipes per layer. If a matching layer is
+// already in the stack, apply to it; otherwise spawn a new one.
+for (const cat of LAYER_CATEGORY_ORDER) {
+  const ids = byCategory[cat] || [];
+  for (const id of ids) {
+    const def = LAYER_DEFS[id];
+    const variants = def.variants ?? [];
+    for (const v of variants) {
+      palette.register({
+        id: `variant-${id}-${v.name}`,
+        group: 'VARIANT · ' + def.name,
+        label: `${def.name} · ${v.name}`,
+        icon: iconForLayer(id),
+        preview: {
+          description: `Apply the "${v.name}" recipe to a ${def.name} layer.`,
+          meta: def.description,
+          actionHint: 'Apply variant',
+        },
+        run: () => applyVariantOrAdd(id, v.params, v.name),
+      });
+    }
+  }
+}
 palette.register({ id: 'save',  group: 'FILE', label: 'Save to URL',     hint: '⌘S', icon: ICONS.preset, run: save });
 palette.register({ id: 'link',  group: 'FILE', label: 'Copy Share Link', hint: '⌘L', icon: ICONS.duplicate, run: copyLink });
 palette.register({ id: 'reset', group: 'FILE', label: 'Reset to Default Stack', icon: ICONS.reset, run: () => loadPreset(PRESETS[0]) });
@@ -547,6 +725,8 @@ palette.register({
 palette.register({ id: 'mute', group: 'SETTINGS', label: 'Toggle Audible / Silenced', run: toggleMute });
 palette.register({ id: 'pause', group: 'SETTINGS', label: 'Toggle Pause Time', hint: 'P', run: togglePause });
 palette.register({ id: 'help', group: 'SETTINGS', label: 'Show Keyboard Shortcuts', hint: '⌘/', run: () => help.open() });
+palette.register({ id: 'undo', group: 'EDIT', label: 'Undo', hint: '⌘Z', icon: ICONS.reset, run: () => void undo() });
+palette.register({ id: 'redo', group: 'EDIT', label: 'Redo', hint: '⌘⇧Z', icon: ICONS.reset, run: () => void redo() });
 
 renderer.on('errors', (errors: CompileError[]) => {
   const n = errors.length;
@@ -598,13 +778,16 @@ renderer.on('video', (s) => {
   setSig('face', live ? 'on' : 'off');
 });
 
+let depthBackend: 'webgpu' | 'wasm' = 'webgpu';
+renderer.on('depthBackend', (b) => { depthBackend = b; });
 renderer.on('depth', (s) => {
-  if (s === 'ready') toast('Depth-Anything-V2 ready · WebGPU', { tone: 'accent' });
+  if (s === 'ready') toast(`Depth-Anything-V2 ready · ${depthBackend === 'webgpu' ? 'WebGPU' : 'WASM'}`, { tone: 'accent' });
   else if (s === 'failed') toast('Depth model failed to load', { tone: 'danger' });
-  if (s === 'ready') setSig('depth', 'on');
+  if (s === 'ready') { setSig('depth', 'on'); hideProgress('depth'); }
   else if (s === 'loading') setSig('depth', 'loading');
-  else setSig('depth', 'off');
+  else { setSig('depth', 'off'); hideProgress('depth'); }
 });
+renderer.on('depthProgress', (p) => showProgress('depth', 'Depth model', p.file, p.percent));
 
 renderer.on('audio', (s) => {
   if (s === 'enabled') toast('Mic live · audio reactive', { tone: 'accent' });
@@ -613,15 +796,50 @@ renderer.on('audio', (s) => {
 });
 
 renderer.on('diffusion', (s) => {
-  if (s === 'loading') toast('SDXL-Turbo loading · first run downloads ~1.5GB', { tone: 'accent' });
+  if (s === 'loading') toast('SD-Turbo loading · first run downloads ~1.5GB', { tone: 'accent', duration: 3200 });
   else if (s === 'ready') toast('Diffusion ready · generating first frame', { tone: 'accent' });
   else if (s === 'generating') toast('Diffusion generating…', { tone: 'accent' });
   else if (s === 'rendered') toast('Diffusion frame rendered', { tone: 'accent' });
   else if (s === 'failed') toast('Diffusion failed · check console', { tone: 'danger' });
-  if (s === 'ready' || s === 'rendered') setSig('diff', 'on');
+  if (s === 'ready' || s === 'rendered') { setSig('diff', 'on'); hideProgress('diff'); }
   else if (s === 'loading' || s === 'generating') setSig('diff', 'loading');
-  else setSig('diff', 'off');
+  else { setSig('diff', 'off'); hideProgress('diff'); }
 });
+renderer.on('diffusionProgress', (p) => showProgress('diff', 'SD-Turbo', p.file, p.percent));
+
+// ─── Model download progress (floating pill above the signal footer)
+const progressHost = (() => {
+  const el = document.createElement('div');
+  el.id = 'model-progress';
+  el.className = 'model-progress';
+  el.setAttribute('aria-live', 'polite');
+  document.body.appendChild(el);
+  return el;
+})();
+const progressState: Record<string, { label: string; file: string; percent: number }> = {};
+function renderProgress() {
+  const keys = Object.keys(progressState);
+  if (keys.length === 0) { progressHost.classList.remove('show'); return; }
+  progressHost.classList.add('show');
+  progressHost.innerHTML = keys.map((k) => {
+    const s = progressState[k];
+    const short = s.file.length > 32 ? s.file.slice(0, 14) + '…' + s.file.slice(-14) : s.file;
+    const pct = Math.max(0, Math.min(100, Math.round(s.percent)));
+    return `<div class="mp-row" data-k="${k}">
+      <div class="mp-head"><span class="mp-name">${s.label}</span><span class="mp-pct">${pct}%</span></div>
+      <div class="mp-file">${escapeAttr(short)}</div>
+      <div class="mp-bar"><span style="width:${pct}%"></span></div>
+    </div>`;
+  }).join('');
+}
+function showProgress(key: string, label: string, file: string, percent: number) {
+  progressState[key] = { label, file, percent };
+  renderProgress();
+}
+function hideProgress(key: string) {
+  delete progressState[key];
+  renderProgress();
+}
 
 // GPU compute (particle system) lights when the particles layer is enabled.
 function refreshGpuSig() { setSig('gpu', renderer.isParticlesEnabled() ? 'on' : 'off'); }
@@ -702,6 +920,8 @@ window.addEventListener('keydown', (e) => {
     const sel = stackUI.getSelectedUid();
     if (sel) duplicateLayer(sel);
   }
+  if ((e.metaKey || e.ctrlKey) && k === 'z' && !e.shiftKey) { e.preventDefault(); void undo(); }
+  if ((e.metaKey || e.ctrlKey) && e.shiftKey && k === 'z') { e.preventDefault(); void redo(); }
   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && k === 'p') { e.preventDefault(); togglePause(); }
   if (!e.metaKey && !e.ctrlKey && !e.shiftKey && k === 'f') { e.preventDefault(); toggleFocus(); }
   // Layer step navigation
@@ -824,6 +1044,46 @@ function syncNavIcons() {
   navAudioBtn.dataset.tip = isMuted() ? 'Unmute · ⌘⇧Q' : 'Mute · ⌘⇧Q';
 }
 
+function showNoGpuOverlay(errMsg: string) {
+  const isChromium = /Chrome|Edg/.test(navigator.userAgent) && !/Firefox/.test(navigator.userAgent);
+  const isSafari  = /Safari/.test(navigator.userAgent) && !/Chrome|Chromium|Edg/.test(navigator.userAgent);
+  const isFirefox = /Firefox/.test(navigator.userAgent);
+  let guidance: string;
+  if (isChromium) {
+    guidance = 'You are on a Chromium browser (Chrome, Edge). Update to version 113+, or if WebGPU is disabled visit <code>chrome://flags/#enable-unsafe-webgpu</code> and turn it on.';
+  } else if (isSafari) {
+    guidance = 'Safari 18+ supports WebGPU on macOS 15+. In older versions open <em>Develop → Feature Flags</em> and enable WebGPU.';
+  } else if (isFirefox) {
+    guidance = 'Firefox is still rolling out WebGPU. Try Firefox Nightly with <code>dom.webgpu.enabled</code> flipped in <code>about:config</code>, or use Chrome 113+.';
+  } else {
+    guidance = 'Your browser did not expose <code>navigator.gpu</code>. Try Chrome or Edge 113+, or Safari 18+ on macOS 15+.';
+  }
+  const root = document.createElement('div');
+  root.className = 'no-gpu-panel';
+  root.innerHTML = `
+    <div class="no-gpu-frame" role="alertdialog" aria-labelledby="no-gpu-title">
+      <div class="no-gpu-glyph">
+        <svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="20" cy="20" r="15"/>
+          <path d="M12 12 L28 28 M28 12 L12 28"/>
+        </svg>
+      </div>
+      <h2 class="no-gpu-title" id="no-gpu-title">WebGPU unavailable</h2>
+      <p class="no-gpu-lead">Shade renders every frame through WebGPU — WGSL shaders, compute particles, ML pipelines. Without it, there is nothing to draw.</p>
+      <p class="no-gpu-guide">${guidance}</p>
+      <div class="no-gpu-meta">${errMsg ? '<code>' + errMsg.replace(/[<>]/g, '') + '</code>' : ''}</div>
+      <div class="no-gpu-actions">
+        <a class="no-gpu-link" href="https://caniuse.com/webgpu" target="_blank" rel="noopener noreferrer">See browser support</a>
+        <button class="no-gpu-retry" type="button">Retry</button>
+      </div>
+    </div>`;
+  document.body.appendChild(root);
+  requestAnimationFrame(() => root.classList.add('show'));
+  root.querySelector<HTMLButtonElement>('.no-gpu-retry')?.addEventListener('click', () => {
+    location.reload();
+  });
+}
+
 (async () => {
   try {
     await renderer.init(canvas);
@@ -835,8 +1095,9 @@ function syncNavIcons() {
     canvasLabel.classList.add('err');
     lblStatus.textContent = 'NO GPU';
     empty.classList.add('show');
+    document.body.classList.add('no-gpu');
     fail();
-    void e;
+    showNoGpuOverlay(String(e?.message ?? e ?? ''));
   }
   // first-run welcome
   if (welcome.shouldShow()) {

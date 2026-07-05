@@ -3910,3 +3910,339 @@ button:focus-visible,
   color: var(--text-3);
   letter-spacing: -0.003em;
 }
+
+/* ─────────────────────────────────────────────
+   UX additions — see ux-improvements branch.
+   ───────────────────────────────────────────── */
+
+/* Drop hint under the preset CTAs on the empty state. */
+#empty-state .empty-drophint {
+  margin-top: 14px;
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  color: var(--text-3);
+  border: 1px dashed var(--edge-2);
+  border-radius: 999px;
+  background: rgba(255, 248, 232, 0.018);
+  pointer-events: none;
+}
+#empty-state .empty-drophint svg {
+  width: 14px; height: 14px;
+  color: var(--text-3);
+}
+#empty-state .empty-drophint strong {
+  color: var(--text-2);
+  font-weight: 600;
+}
+
+/* Renamed layer: keep the def name visible below as a subtitle (already handled
+   by markup swap in stack-ui). Slight accent so users can tell it's their name. */
+.layer-name.renamed {
+  color: var(--accent);
+  letter-spacing: -0.005em;
+}
+.layer-name-input {
+  font-family: var(--sans-text);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  color: var(--text);
+  background: rgba(255, 248, 232, 0.06);
+  border: 1px solid var(--accent);
+  border-radius: 4px;
+  padding: 1px 6px;
+  min-width: 0;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* Signal footer — let individual sig chips receive pointer events so tooltips work. */
+.inspector-foot { pointer-events: none; }
+.inspector-foot .sig { pointer-events: auto; cursor: help; }
+
+/* Confirm-permission dialog. */
+.confirm-overlay {
+  position: fixed; inset: 0;
+  z-index: 13000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 8, 12, 0.72);
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  opacity: 0;
+  transition: opacity 220ms var(--ease);
+  padding: 24px;
+}
+.confirm-overlay.show { opacity: 1; }
+.confirm-frame {
+  width: 420px; max-width: 100%;
+  background: rgba(22, 22, 26, 0.98);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid var(--edge-2);
+  border-radius: var(--r-lg);
+  box-shadow:
+    0 32px 64px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  padding: 22px 24px 18px;
+  display: flex; flex-direction: column;
+  gap: 12px;
+  transform: scale(0.97) translateY(8px);
+  opacity: 0;
+  transition:
+    transform 300ms var(--ease-spring),
+    opacity 220ms var(--ease);
+}
+.confirm-overlay.show .confirm-frame { transform: scale(1) translateY(0); opacity: 1; }
+.confirm-title {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+.confirm-body {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  letter-spacing: -0.005em;
+}
+.confirm-actions {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding-top: 8px;
+}
+.confirm-cancel, .confirm-ok {
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 14px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--edge-2);
+  cursor: pointer;
+  transition: transform 140ms var(--ease-spring), background var(--dur-2) var(--ease), filter var(--dur-2) var(--ease);
+}
+.confirm-cancel {
+  background: transparent;
+  color: var(--text-2);
+}
+.confirm-cancel:hover { background: var(--surface); color: var(--text); }
+.confirm-ok {
+  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  color: #1a1814;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 12px var(--accent-soft), inset 0 1px 0 rgba(255,255,255,0.18);
+}
+.confirm-ok:hover { transform: translateY(-1px); filter: brightness(1.05); }
+.confirm-ok:active { transform: scale(0.97); }
+
+/* NO GPU rich fallback panel. */
+.no-gpu-panel {
+  position: fixed; inset: 0;
+  z-index: 12000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(8, 8, 12, 0.82);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
+  opacity: 0;
+  transition: opacity 320ms var(--ease);
+  padding: 24px;
+}
+.no-gpu-panel.show { opacity: 1; }
+.no-gpu-frame {
+  width: 520px; max-width: 100%;
+  background: rgba(22, 22, 26, 0.98);
+  border: 1px solid var(--edge-2);
+  border-radius: var(--r-lg);
+  box-shadow: 0 40px 80px rgba(0, 0, 0, 0.6);
+  padding: 32px;
+  display: flex; flex-direction: column;
+  gap: 14px;
+  text-align: left;
+}
+.no-gpu-glyph {
+  width: 44px; height: 44px;
+  color: var(--danger, #ec6f6f);
+  border: 1px solid rgba(236, 111, 111, 0.36);
+  border-radius: 10px;
+  background: rgba(236, 111, 111, 0.06);
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.no-gpu-glyph svg { width: 22px; height: 22px; }
+.no-gpu-title {
+  margin: 4px 0 0;
+  font-family: var(--sans);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+.no-gpu-lead {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--text-2);
+  letter-spacing: -0.005em;
+}
+.no-gpu-guide {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-3);
+  padding: 10px 12px;
+  background: rgba(255, 248, 232, 0.03);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+.no-gpu-guide code {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 5px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  color: var(--text);
+}
+.no-gpu-meta {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-4);
+  min-height: 12px;
+}
+.no-gpu-meta code {
+  padding: 1px 5px;
+  background: rgba(0, 0, 0, 0.28);
+  border-radius: 4px;
+  border: 1px solid var(--edge);
+}
+.no-gpu-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-top: 4px;
+}
+.no-gpu-link {
+  font-size: 12px;
+  color: var(--text-2);
+  text-decoration: underline;
+  text-decoration-color: var(--edge-2);
+  text-underline-offset: 3px;
+  transition: color var(--dur-2) var(--ease), text-decoration-color var(--dur-2) var(--ease);
+}
+.no-gpu-link:hover { color: var(--accent); text-decoration-color: var(--accent); }
+.no-gpu-retry {
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 8px 16px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--edge-2);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  transition: background var(--dur-2) var(--ease), transform 140ms var(--ease-spring);
+}
+.no-gpu-retry:hover { background: var(--surface); border-color: var(--edge-3, var(--edge-2)); }
+.no-gpu-retry:active { transform: scale(0.97); }
+
+/* Model download progress — floating pill above the signal footer. */
+.model-progress {
+  position: fixed;
+  right: 20px;
+  bottom: 72px;
+  min-width: 240px;
+  max-width: 320px;
+  z-index: 900;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(16, 16, 20, 0.94);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--edge-2);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+  display: flex; flex-direction: column;
+  gap: 8px;
+  transform: translateY(6px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease), transform 260ms var(--ease-spring);
+}
+.model-progress.show { opacity: 1; transform: translateY(0); }
+.model-progress .mp-row {
+  display: flex; flex-direction: column;
+  gap: 4px;
+}
+.model-progress .mp-row + .mp-row {
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px solid var(--edge);
+}
+.model-progress .mp-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+}
+.model-progress .mp-name {
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.005em;
+}
+.model-progress .mp-pct {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+}
+.model-progress .mp-file {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--text-4);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.model-progress .mp-bar {
+  height: 3px;
+  background: rgba(255, 248, 232, 0.08);
+  border-radius: 999px;
+  overflow: hidden;
+}
+.model-progress .mp-bar span {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent-2, var(--accent)), var(--accent));
+  border-radius: 999px;
+  transition: width 240ms var(--ease);
+}
+
+/* Body-level state when the app is in NO GPU mode — hide the empty-state pane
+   so the panel is the single focused surface. */
+body.no-gpu #empty-state { display: none; }
+body.no-gpu .canvas-pane { filter: grayscale(0.5) brightness(0.72); }
+
+/* ─────────────────────────────────────────────
+   Reduced-motion — respect the user's system pref.
+   ───────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+  /* Sig loading dot: kill the pulse but keep the "on" tint so the state is still legible. */
+  .sig.loading i {
+    animation: none;
+    opacity: 0.85;
+    box-shadow: 0 0 6px rgba(244, 236, 216, 0.45);
+  }
+  /* Drag-over overlay: kill the pulse animation. */
+  .canvas-pane.drag-over::after { animation: none; }
+  /* Preset chip pulsing on load: skip. */
+  .preset-chip.pulsing { animation: none; }
+  /* Slow-rotating glyphs on empty state / no-gpu. */
+  #empty-state .glyph-lg svg,
+  #empty-state .glyph svg { animation: none; }
+}

@@ -43,10 +43,12 @@ export class DiffusionEngine {
     this.outputCtx = this.outputCanvas.getContext('2d', { willReadFrequently: true })!;
   }
 
-  async init(): Promise<boolean> {
+  async init(onProgress?: (p: any) => void): Promise<boolean> {
     if (this.ready) return true;
     try {
-      this.generator = await pipeline('text-to-image' as any, MODEL_ID, { device: 'webgpu', dtype: 'fp16' } as any);
+      const opts: any = { device: 'webgpu', dtype: 'fp16' };
+      if (onProgress) opts.progress_callback = onProgress;
+      this.generator = await pipeline('text-to-image' as any, MODEL_ID, opts);
       this.ready = true;
       this.lastError = null;
       return true;
