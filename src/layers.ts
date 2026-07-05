@@ -39,6 +39,7 @@ export interface LayerInstance {
   defId: string;
   enabled: boolean;
   params: number[];  // length 8, padded with zeros
+  name?: string;     // user-supplied override; falls back to LayerDef.name in UI
 }
 
 let _uid = 0;

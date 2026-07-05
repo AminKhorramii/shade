@@ -43,24 +43,29 @@ function planParams(defs: ParamDef[], offset = 0): GroupPlan[] {
   return plans;
 }
 
+// Module-scoped so collapse state survives when learn-view.ts spawns a fresh
+// ParamRows instance (which it does on every stack change). Keyed by defId +
+// section name — collapse "Inner color" on one radial layer and every radial
+// layer follows suit, which matches how users think about parameter groups.
+const _collapsedByDef = new Map<string, Set<string>>();
+
 export class ParamRows {
   private host: HTMLElement;
   private cb: ParamRowsCallbacks;
   private layer: LayerInstance | null = null;
   private def: LayerDef | null = null;
-  private collapsed = new Map<string, Set<string>>();
 
   constructor(host: HTMLElement, cb: ParamRowsCallbacks) {
     this.host = host;
     this.cb = cb;
   }
 
-  private isCollapsed(uid: string, section: string): boolean {
-    return this.collapsed.get(uid)?.has(section) ?? false;
+  private isCollapsed(defId: string, section: string): boolean {
+    return _collapsedByDef.get(defId)?.has(section) ?? false;
   }
-  private toggleCollapsed(uid: string, section: string) {
-    let set = this.collapsed.get(uid);
-    if (!set) { set = new Set(); this.collapsed.set(uid, set); }
+  private toggleCollapsed(defId: string, section: string) {
+    let set = _collapsedByDef.get(defId);
+    if (!set) { set = new Set(); _collapsedByDef.set(defId, set); }
     if (set.has(section)) set.delete(section); else set.add(section);
   }
 
@@ -115,7 +120,7 @@ export class ParamRows {
 
     let body: string;
     if (def.sections && def.sections.length > 0) {
-      body = def.sections.map((sec) => this.renderSection(inst.uid, sec, def, inst)).join('');
+      body = def.sections.map((sec) => this.renderSection(inst.defId, sec, def, inst)).join('');
     } else {
       const plans = planParams(def.paramDefs, 0);
       body = plans.map((plan) => this.renderGroup(plan, inst)).join('');
@@ -124,11 +129,11 @@ export class ParamRows {
     this.wire();
   }
 
-  private renderSection(uid: string, sec: { name: string; from: number; to: number }, def: LayerDef, inst: LayerInstance): string {
+  private renderSection(defId: string, sec: { name: string; from: number; to: number }, def: LayerDef, inst: LayerInstance): string {
     const subDefs = def.paramDefs.slice(sec.from, sec.to + 1);
     const plans = planParams(subDefs, sec.from);
     const content = plans.map((plan) => this.renderGroup(plan, inst)).join('');
-    const collapsed = this.isCollapsed(uid, sec.name) ? ' collapsed' : '';
+    const collapsed = this.isCollapsed(defId, sec.name) ? ' collapsed' : '';
     return `<div class="layer-section${collapsed}" data-section="${esc(sec.name)}">
       <button class="section-head" data-toggle="${esc(sec.name)}" type="button">
         <svg class="section-chevron" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5 L6 8 L9 5"/></svg>
@@ -183,6 +188,7 @@ export class ParamRows {
   private wire() {
     if (!this.layer || !this.def) return;
     const uid = this.layer.uid;
+    const defId = this.layer.defId;
 
     // section chevrons
     this.host.querySelectorAll<HTMLButtonElement>('.section-head').forEach((head) => {
@@ -191,7 +197,7 @@ export class ParamRows {
         e.stopPropagation();
         const section = head.closest('.layer-section') as HTMLElement;
         section.classList.toggle('collapsed');
-        this.toggleCollapsed(uid, name);
+        this.toggleCollapsed(defId, name);
       });
     });
 

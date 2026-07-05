@@ -11,6 +11,7 @@ export interface StackCallbacks {
   onCountChange(n: number): void;
   onPreview(uid: string | null): void;
   onSelect(uid: string | null): void;
+  onRename(uid: string, name: string | null): void;
 }
 
 const esc = (s: string) =>
@@ -89,19 +90,22 @@ export class StackUI {
     const icon = iconForLayer(def.id);
     const selected = inst.uid === this.selectedUid ? ' selected' : '';
     const off = inst.enabled ? '' : ' off';
+    const displayName = (inst.name && inst.name.trim()) || def.name;
+    const renamed = inst.name && inst.name.trim() ? ' renamed' : '';
+    const subtitle = inst.name && inst.name.trim() ? esc(def.name) : esc(def.category);
     return `<div class="layer-card${selected}${off}" data-uid="${inst.uid}" draggable="true">
       <div class="layer-head">
-        <span class="layer-handle" data-handle data-tip="Drag to reorder">${ICONS.drag}</span>
+        <span class="layer-handle" data-handle data-tip="Drag to reorder" aria-label="Drag to reorder">${ICONS.drag}</span>
         <span class="layer-icon">${icon}</span>
         <div class="layer-meta">
-          <span class="layer-name">${esc(def.name)}</span>
-          <span class="layer-cat">${esc(def.category)}</span>
+          <span class="layer-name${renamed}" data-tip="Double-click to rename">${esc(displayName)}</span>
+          <span class="layer-cat">${subtitle}</span>
         </div>
         <span class="layer-actions">
-          <button class="lact${inst.enabled ? ' on' : ''}" data-act="toggle" data-tip="Enable / disable">${inst.enabled ? ICONS.power : ICONS.power_off}</button>
-          <button class="lact" data-act="reset" data-tip="Reset to defaults">${ICONS.reset}</button>
-          <button class="lact" data-act="dup" data-tip="Duplicate · ⌘D">${ICONS.duplicate}</button>
-          <button class="lact danger" data-act="del" data-tip="Remove">${ICONS.trash}</button>
+          <button class="lact${inst.enabled ? ' on' : ''}" data-act="toggle" data-tip="Enable / disable" aria-label="Enable or disable layer">${inst.enabled ? ICONS.power : ICONS.power_off}</button>
+          <button class="lact" data-act="reset" data-tip="Reset to defaults" aria-label="Reset layer to defaults">${ICONS.reset}</button>
+          <button class="lact" data-act="dup" data-tip="Duplicate · ⌘D" aria-label="Duplicate layer">${ICONS.duplicate}</button>
+          <button class="lact danger" data-act="del" data-tip="Remove" aria-label="Remove layer">${ICONS.trash}</button>
         </span>
       </div>
     </div>`;
@@ -180,7 +184,46 @@ export class StackUI {
           else if (act === 'dup') this.cb.onDuplicate(uid);
         });
       });
+
+      // Rename layer: double-click the name to edit inline.
+      const nameEl = card.querySelector<HTMLElement>('.layer-name');
+      if (nameEl) {
+        nameEl.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          this.beginRename(uid, nameEl);
+        });
+      }
     });
+  }
+
+  private beginRename(uid: string, nameEl: HTMLElement) {
+    const orig = nameEl.textContent ?? '';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'layer-name-input';
+    input.value = orig;
+    input.spellcheck = false;
+    input.maxLength = 40;
+    nameEl.replaceWith(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const commit = (save: boolean) => {
+      if (done) return;
+      done = true;
+      const raw = input.value.trim();
+      // Empty means restore default (defId's name).
+      const next = save ? (raw === '' ? null : raw) : null;
+      // Rebuild card by delegating to the parent handler; caller will re-render.
+      if (save) this.cb.onRename(uid, next);
+      // Restore the span even if we won't re-render (e.g., no-op).
+      input.replaceWith(nameEl);
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter')  { e.preventDefault(); commit(true); }
+      if (e.key === 'Escape') { e.preventDefault(); commit(false); }
+    });
+    input.addEventListener('blur', () => commit(true));
   }
 
   private clearDropMarks() {

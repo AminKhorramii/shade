@@ -14,13 +14,21 @@ const SECTIONS: Section[] = [
     rows: [
       ['⌘ S', 'Save shader to URL'],
       ['⌘ L', 'Copy share link'],
-      ['⌘ ↵', 'Remix (randomize current stack)'],
+      ['⌘ E', 'Export canvas as PNG'],
+    ],
+  },
+  {
+    title: 'Edit',
+    rows: [
+      ['⌘ Z', 'Undo'],
+      ['⌘ ⇧ Z', 'Redo'],
     ],
   },
   {
     title: 'Layers',
     rows: [
       ['Click card', 'Select / expand a layer'],
+      ['Dbl-click name', 'Rename layer'],
       ['⌘ D', 'Duplicate selected layer'],
       ['Drag handle', 'Reorder layers'],
       ['Hover', 'Preview layer in canvas'],

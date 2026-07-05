@@ -36,6 +36,9 @@ type Events = {
   depth: 'loading' | 'ready' | 'failed' | 'disabled';
   audio: 'enabled' | 'denied' | 'disabled' | 'unsupported';
   diffusion: 'loading' | 'ready' | 'failed' | 'generating' | 'rendered' | 'disabled';
+  depthProgress: { file: string; percent: number };
+  diffusionProgress: { file: string; percent: number };
+  depthBackend: 'webgpu' | 'wasm';
 };
 type Handler<K extends keyof Events> = (v: Events[K]) => void;
 
@@ -822,7 +825,15 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     const { DepthEstimator } = await import('./depth');
     this.depthEstimator = new DepthEstimator();
     this.emit('depth', 'loading');
-    const ok = await this.depthEstimator.init();
+    const ok = await this.depthEstimator.init((p) => {
+      // transformers.js reports percent as 0–100.
+      if (typeof p.progress === 'number' && p.file) {
+        this.emit('depthProgress', { file: p.file, percent: p.progress });
+      }
+    });
+    if (ok && this.depthEstimator.backend) {
+      this.emit('depthBackend', this.depthEstimator.backend);
+    }
     this.emit('depth', ok ? 'ready' : 'failed');
     return ok;
   }
@@ -871,7 +882,11 @@ fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
     this.emit('diffusion', 'loading');
     const { DiffusionEngine } = await import('./diffusion');
     this.diffusion = new DiffusionEngine();
-    const ok = await this.diffusion.init();
+    const ok = await this.diffusion.init((p: any) => {
+      if (typeof p.progress === 'number' && p.file) {
+        this.emit('diffusionProgress', { file: p.file, percent: p.progress });
+      }
+    });
     this.emit('diffusion', ok ? 'ready' : 'failed');
     return ok;
   }

@@ -6,12 +6,15 @@ export function encodeToHash(source: string): string {
   return PREFIX + compressToEncodedURIComponent(source);
 }
 
-export function writeHash(source: string): void {
+export const URL_BUDGET_BYTES = 8192;
+
+/** Writes the stack to location.hash. Returns true if the encoded state fits within URL_BUDGET_BYTES. */
+export function writeHash(source: string): boolean {
   const enc = encodeToHash(source);
-  if (enc.length > 8192) {
-    console.warn('shader exceeds URL budget', enc.length);
-  }
+  const ok = enc.length <= URL_BUDGET_BYTES;
+  if (!ok) console.warn('shader exceeds URL budget', enc.length);
   history.replaceState(null, '', '#' + enc);
+  return ok;
 }
 
 export function readHash(): string | null {
